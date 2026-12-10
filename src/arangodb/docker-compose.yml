@@ -1,0 +1,149 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # Official ArangoDB image
+    # (arangodb/arangodb on Docker
+    # Hub, the project's own image),
+    # version-pinned to the 3.11.14
+    # tag for amd64 and arm64
+    # (verified from the registry
+    # index), not latest. The image
+    # is bundled unmodified.
+    # ArangoDB 3.11.14 is Apache-2.0
+    # licensed; the version is
+    # pinned to 3.11.14 because
+    # 3.12 changed to the Business
+    # Source License. The ArangoDB
+    # name belongs to its owner (see
+    # the .lang, disclosed in all 26
+    # languages). ArangoDB is a
+    # multi-model database (document,
+    # graph and key-value) with a web
+    # UI and HTTP API in one
+    # container on this one HTTP
+    # port. No external database is
+    # used: all data lives in the TOS
+    # data folder (see below).
+    image: arangodb/arangodb:3.11.14
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # The TOS data folder is mounted
+    # at the image's own data path
+    # /var/lib/arangodb3: it holds
+    # the database files and
+    # admin-password.txt (the
+    # generated first-start root
+    # password, see below). The apps
+    # folder is mounted at
+    # /var/lib/arangodb3-apps, the
+    # image's own Foxx apps path. An
+    # empty data folder is safe:
+    # first start initializes
+    # everything (verified live).
+    # BACK UP the data folder and
+    # keep it private: anyone who
+    # can read it can read the whole
+    # database and the root password
+    # file. Deleting the app data
+    # folder deletes all databases.
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/var/lib/arangodb3
+      - /Volume1/DockerAppData/__APP_ID__/apps:/var/lib/arangodb3-apps
+    # HTTP port only (8529 inside
+    # the container, the image's own
+    # port): the web UI is at
+    # http://<NAS>:18289/ and the
+    # HTTP API uses the same port.
+    # This is plain HTTP: use it only
+    # on a trusted LAN and never
+    # expose it to the internet (see
+    # the .lang, disclosed in all 26
+    # languages).
+    ports:
+      - "18289:8529"
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+    # user: "0:0" is DELIBERATE and
+    # required for first start: the
+    # image has no service user and
+    # runs as root by default, and
+    # the wrapper below must
+    # generate the root password in
+    # the TOS data folder and chown
+    # the data and apps folders to
+    # uid 1000 (a TOS data folder
+    # created root-owned would
+    # otherwise be unwritable for an
+    # unprivileged server); it then
+    # drops privileges with setpriv
+    # and ArangoDB itself runs as
+    # the unprivileged uid 1000.
+    # This root-start reason is
+    # disclosed in the .lang and in
+    # the listing Remarks.
+    user: "0:0"
+    # No credential is packaged. On
+    # first start (no SERVER file in
+    # the data folder yet) the
+    # wrapper generates a random
+    # 40-character password and
+    # stores it in
+    # admin-password.txt in the TOS
+    # data folder (mode 600). It is
+    # passed to the image entrypoint
+    # through its documented
+    # ARANGO_ROOT_PASSWORD_FILE
+    # setting, which creates the
+    # root user with that password,
+    # so no password is printed to
+    # the container log (verified
+    # live). Change the root
+    # password in the web UI after
+    # first login and then delete
+    # admin-password.txt.
+    # Third-party API disclosure:
+    # this package makes no
+    # third-party API calls and
+    # sends no analytics or
+    # telemetry. This is disclosed
+    # in the .lang in all 26
+    # languages.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        if [ ! -f /var/lib/arangodb3/SERVER ] && [ ! -f /var/lib/arangodb3/admin-password.txt ]; then
+          umask 077
+          head -c 200 /dev/urandom | tr -dc 'A-Za-z0-9' | head -c 40 > /var/lib/arangodb3/admin-password.txt
+          chmod 600 /var/lib/arangodb3/admin-password.txt
+        fi
+        export ARANGO_ROOT_PASSWORD_FILE=/var/lib/arangodb3/admin-password.txt
+        export HOME=/var/lib/arangodb3
+        chown -R 1000:1000 /var/lib/arangodb3 /var/lib/arangodb3-apps
+        exec setpriv --reuid=1000 --regid=1000 --clear-groups /entrypoint.sh arangod
+    healthcheck:
+      # The version API requires
+      # authentication, so a healthy
+      # server answers HTTP 401 to
+      # this unauthenticated probe.
+      # The image ships busybox wget
+      # (verified live). Proxy
+      # variables are unset first so
+      # the probe always goes
+      # directly to loopback.
+      # Verified live from a
+      # sidecar: exit 0 against the
+      # running server, exit 1
+      # against a wrong port.
+      test: ["CMD-SHELL", "unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY; wget -S -O /dev/null http://127.0.0.1:8529/_api/version 2>&1 | grep -q '401 Unauthorized'"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18289
+    protocol: http
